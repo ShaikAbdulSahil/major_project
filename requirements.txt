@@ -1,0 +1,19 @@
+fastapi
+
+uvicorn[standard]
+
+pytest
+
+pytest-json-report
+
+langchain
+
+langchain-openai
+
+langchain-ollama # <-- Correct package for ChatOllama
+
+pydantic
+
+python-dotenv
+
+requests # Needed for deployer

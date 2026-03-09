@@ -1,0 +1,275 @@
+folder structure
+- root/
+    - api/
+        -endpoints.py
+    -core
+        -utils.py
+        -code_parser.py
+        -containerizer.py
+        -deployer.py
+        -repo_handler.py
+        -test_generator.py
+        -test_runner.py
+    -schemas/
+        -api_schemas.py
+    main.py
+    requirements.txt
+    README.md
+
+    #endpoints.py: Contains the API endpoint definitions and request handling logic.
+        from fastapi import FastAPI, HTTPException, BackgroundTasks
+from core.repo_handler import clone_repo
+from core.code_parser import parse_fastapi_app
+from core.test_generator import generate_api_test
+from core.test_runner import run_tests
+from core.containerizer import build_docker_image, push_docker_image
+from core.deployer import deploy_to_gcp
+from schemas.api_schemas import RepoAnalyze, DeployRequest
+import os
+
+WORKSPACE_DIR = './workspace'
+GCP_PROJECT_ID = "YOUR_GCP_PROJECT_ID"
+GCP_REGION = "us-central1"
+
+app = FastAPI(title="API Endpoints")
+
+@app.post('/analyze_repo')
+async def api_analyze(repo: RepoAnalyze):
+    try:
+        os.makedirs(WORKSPACE_DIR, exist_ok=True)
+        repo_path, repo_name = clone_repo(str(repo.repo_url), WORKSPACE_DIR)
+
+        endpoints = parse_fastapi_app(repo_path, repo.app_instance)
+        if not endpoints:
+            raise HTTPException(status_code=400, detail="Could not find or parse a valid FastAPI app.")
+
+        tests_dir = os.path.join(repo_path, "tests")
+        os.makedirs(tests_dir, exist_ok=True)
+        test_file_path = os.path.join(tests_dir, "test_generated_api.py")
+        
+        # Write initial header with imports
+        with open(test_file_path, 'w') as f:
+            f.write("from fastapi.testclient import TestClient\n")
+            module_name, app_name = repo.app_instance.split(':')
+            f.write(f"from {module_name} import {app_name} as app\n\n")
+            f.write("client = TestClient(app)\n\n")
+
+        for endpoint in endpoints:
+            test_function_code = generate_api_test(endpoint)
+            if not test_function_code:
+                raise HTTPException(status_code=500, detail=f"Failed to generate test code for {endpoint['path']}")
+            
+            with open(test_file_path, 'a') as f:
+                f.write(test_function_code + "\n\n")
+            
+            results = run_tests(repo_path)
+            if not results['all_passed']:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "message": f"Tests failed for endpoint: {endpoint['method']} {endpoint['path']}",
+                        "failed_tests": results['failed_tests']
+                    }
+                )
+
+        return {"status": "success", "repo_name": repo_name}
+
+    except Exception as e:
+        if isinstance(e, HTTPException):
+            raise e
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post('/deploy')
+async def api_deploy(deploy: DeployRequest, background_tasks: BackgroundTasks):
+    repo_path = os.path.join(WORKSPACE_DIR, deploy.repo_name)
+    if not os.path.exists(repo_path):
+        raise HTTPException(status_code=404, detail=f"Repository '{deploy.repo_name}' not found. Please analyze it first.")
+
+    def deploy_task():
+        try:
+            build_docker_image(repo_path, deploy.docker_image)
+            push_docker_image(deploy.docker_image)
+            deploy_to_gcp(deploy.docker_image, deploy.service_name, GCP_REGION, GCP_PROJECT_ID)
+        except Exception as e:
+            print(f"[ERROR] Deployment failed: {e}")
+
+    background_tasks.add_task(deploy_task)
+    return {"status": "success", "message": f"Deployment started for {deploy.service_name}. This will take a few minutes."}
+
+    #code_parser.py:
+        import sys, os
+from fastapi.testclient import TestClient
+from importlib import import_module
+from core.utils import log
+
+def parse_fastapi_app(repo_path: str, app_instance_str: str):
+    log(f"Parsing FastAPI app: {app_instance_str} in {repo_path}")
+    if repo_path not in sys.path:
+        sys.path.insert(0, repo_path)
+
+    endpoints = []
+    try:
+        module_name, app_name = app_instance_str.split(':')
+        module = import_module(module_name)
+        app = getattr(module, app_name)
+        client = TestClient(app)
+        schema = client.get("/openapi.json").json()
+
+        for path, methods in schema.get('paths', {}).items():
+            if path in ["/openapi.json", "/docs", "/redoc"]:
+                continue
+            for method, details in methods.items():
+                endpoints.append({
+                    "path": path,
+                    "method": method.upper(),
+                    "requestBody": details.get("requestBody", {}),
+                    "responses": details.get("responses", {})
+                })
+    finally:
+        if repo_path in sys.path:
+            sys.path.remove(repo_path)
+    log(f"Found {len(endpoints)} endpoints")
+    return endpoints
+
+    #containerizer.py:
+        import subprocess
+
+def build_docker_image(repo_path, image_name):
+    result = subprocess.run(["docker", "build", "-t", image_name, "."], cwd=repo_path, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Exception(f"Docker build failed: {result.stderr}")
+
+def push_docker_image(image_name):
+    result = subprocess.run(["docker", "push", image_name], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Exception(f"Docker push failed: {result.stderr}")
+
+    #deployer.py:
+        import subprocess
+
+def deploy_to_gcp(image_name, service_name, region, project_id):
+    command = [
+        "gcloud", "run", "deploy", service_name,
+        "--image", image_name,
+        "--platform", "managed",
+        "--region", region,
+        "--project", project_id,
+        "--allow-unauthenticated"
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Exception(f"GCloud deployment failed: {result.stderr}")
+
+    #repo_handler.py:
+        import subprocess, os, shutil
+
+def clone_repo(repo_url: str, workspace: str):
+    repo_name = repo_url.split('/')[-1].replace('.git', '')
+    repo_path = os.path.join(workspace, repo_name)
+
+    if os.path.exists(repo_path):
+        shutil.rmtree(repo_path)
+
+    result = subprocess.run(["git", "clone", repo_url, repo_path], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Exception(f"Git clone failed: {result.stderr}")
+
+    return repo_path, repo_name
+
+    #test_generator.py:
+        from langchain_core.prompts import PromptTemplate
+
+
+from langchain_openai import ChatOpenAI
+import json
+from core.utils import log
+
+def generate_api_test(endpoint_details: dict):
+    template = """
+    You are an expert Python developer specializing in testing FastAPI applications.
+    Write a single pytest function for this endpoint.
+
+    Path: {path}
+    Method: {method}
+    Details:
+    ```json
+    {details}
+    ```
+    Use TestClient `client`. Only output the raw function code.
+    """
+    sanitized_path = endpoint_details['path'].replace('/', '_').replace('{', '').replace('}', '').replace('-', '_').strip('_') or "root"
+
+    prompt = PromptTemplate(
+        input_variables=["path", "method", "details", "sanitized_path"],
+        template=template
+    )
+
+    llm = ChatOpenAI(model_name='gpt-4o', temperature=0)
+    chain = prompt | llm
+    response = chain.invoke({
+        "path": endpoint_details['path'],
+        "method": endpoint_details['method'].lower(),
+        "details": json.dumps(endpoint_details, indent=2),
+        "sanitized_path": f"{endpoint_details['method'].lower()}_{sanitized_path}"
+    })
+    test_code = response.content
+    log(f"Generated test for {endpoint_details['method']} {endpoint_details['path']}")
+    return test_code
+
+    #test_runner.py:
+        import subprocess, os, json
+from core.utils import log
+
+def run_tests(repo_path):
+    result_file = os.path.join(repo_path, "test_results.json")
+    subprocess.run(["pytest", "--json-report", f"--json-report-file={result_file}"], cwd=repo_path, capture_output=True)
+    if not os.path.exists(result_file):
+        return {"all_passed": False, "failed_tests": ["Pytest failed"]}
+    with open(result_file) as f:
+        data = json.load(f)
+    summary = data.get("summary", {})
+    total, passed = summary.get("total", 0), summary.get("passed", 0)
+    all_passed = total > 0 and total == passed
+    failed_tests = [
+        f"{t['nodeid']} - {t.get('longrepr', {}).get('reprcrash', {}).get('message','')}"
+        for t in data.get("tests", []) if t.get("outcome")=="failed"
+    ]
+    return {"all_passed": all_passed, "failed_tests": failed_tests}
+
+    #utils.py:
+       from datetime import datetime, timezone
+
+def log(message):
+    print(f"[{datetime.now(timezone.utc).isoformat()}] {message}")
+
+    #api_schemas.py:
+        from pydantic import BaseModel, Field, HttpUrl
+
+class RepoAnalyze(BaseModel):
+    repo_url: HttpUrl
+    app_instance: str = Field(
+        default="main:app",
+        description="The import string for the FastAPI app, e.g., 'main:app' or 'app.api:app'"
+    )
+
+class DeployRequest(BaseModel):
+    repo_name: str = Field(..., description="The repository folder name in workspace")
+    docker_image: str = Field(..., description="Docker image full name, e.g., gcr.io/project/image")
+    service_name: str = Field(..., description="Name for the Cloud Run service")
+
+    #main.py:
+       from fastapi import FastAPI
+from api.endpoints import app as api_app
+
+app = FastAPI(title="Autonomous AI Testing & Deployment Agent")
+app.mount("/api", api_app)
+
+    #requirements.txt:
+         fastapi
+uvicorn[standard]
+pytest
+pytest-json-report
+langchain
+langchain-openai
+pydantic
