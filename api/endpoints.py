@@ -10,6 +10,7 @@ from schemas.api_schemas import RepoAnalyze, GitHubActionsDeployRequest # <-- Co
 from dotenv import load_dotenv
 import os
 import re
+import ast
 import uuid
 from core.utils import log
 from typing import Dict # Import Dict for status checking
@@ -94,6 +95,22 @@ def validate_and_correct_test_code(generated_code: str, endpoint_details: dict) 
 
     # Remove markdown backticks
     generated_code = generated_code.replace("```python", "").replace("```", "").strip()
+
+    # Final safety pass: trim trailing lines until code parses.
+    lines = generated_code.splitlines()
+    while lines:
+        candidate = "\n".join(lines).strip()
+        try:
+            ast.parse(candidate)
+            generated_code = candidate
+            break
+        except SyntaxError:
+            lines.pop()
+
+    if not lines:
+        log("[VALIDATION ERROR] Generated code is not valid Python after cleanup.")
+        return None
+
     return generated_code
 
 

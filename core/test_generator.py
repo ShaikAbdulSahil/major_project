@@ -1,6 +1,7 @@
 from langchain_core.prompts import PromptTemplate
 from langchain_ollama import ChatOllama  # <-- Use new package
 from langchain_openai import ChatOpenAI
+import ast
 import json
 import os
 from core.utils import log
@@ -80,9 +81,7 @@ def generate_api_test(endpoint_details: dict):
         })
 
         # --- Cleanup AI Response ---
-        generated_code = response.content
-        # Remove markdown backticks if present
-        generated_code = generated_code.replace("```python", "").replace("```", "").strip()
+        generated_code = sanitize_generated_test_code(response.content)
         # --- End Cleanup ---
 
         log(f"Generated test for {endpoint_details['method']} {endpoint_details['path']}")
@@ -98,6 +97,58 @@ def generate_api_test(endpoint_details: dict):
         elif "Connection refused" in str(e) or "Ollama" in str(e):
              log("Is the Ollama application running?")
         return None
+
+
+def sanitize_generated_test_code(raw_content: str) -> str:
+    """Normalize LLM output and keep only syntactically valid Python test code."""
+    if not raw_content:
+        return ""
+
+    cleaned = raw_content.replace("```python", "").replace("```", "").strip()
+    lines = cleaned.splitlines()
+
+    # Start from the first pytest function line if the model prepends explanation text.
+    start_idx = 0
+    for i, line in enumerate(lines):
+        if line.strip().startswith("def test_"):
+            start_idx = i
+            break
+
+    candidate_lines = lines[start_idx:]
+
+    # Remove obvious prose lines that can appear after the generated function.
+    filtered = []
+    for line in candidate_lines:
+        stripped = line.strip()
+        if not filtered:
+            filtered.append(line)
+            continue
+
+        is_top_level = line == line.lstrip()
+        allowed_top_level = (
+            stripped.startswith("def ")
+            or stripped.startswith("@")
+            or stripped.startswith("import ")
+            or stripped.startswith("from ")
+            or stripped == ""
+        )
+
+        # Once function body exists, a random top-level sentence is almost certainly prose.
+        if is_top_level and not allowed_top_level and filtered:
+            break
+
+        filtered.append(line)
+
+    # Ensure the result is valid Python by trimming trailing invalid lines if needed.
+    while filtered:
+        candidate = "\n".join(filtered).strip()
+        try:
+            ast.parse(candidate)
+            return candidate
+        except SyntaxError:
+            filtered.pop()
+
+    return ""
 
 def get_expected_success_code(method: str, responses: dict) -> int:
     """ Determines the most likely success status code. """
