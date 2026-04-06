@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent Control Panel</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="/ui-static/styles.css" />
+</head>
+
+<body>
+    <div class="bg-gradient"></div>
+    <main class="shell">
+        <header class="hero">
+            <h1>Agent Control Panel</h1>
+            <p>Run analysis, trigger deploys, and monitor logs and reports in one place.</p>
+        </header>
+
+        <section class="grid">
+            <article class="card">
+                <h2>Analyze Repo</h2>
+                <label>Repo URL</label>
+                <input id="repoUrl" type="text" value="https://github.com/ShaikAbdulSahil/test_api.git" />
+                <label>App Instance</label>
+                <input id="appInstance" type="text" value="main:app" />
+                <button id="runAnalyze">Run Analyze</button>
+                <pre id="analyzeResult" class="console"></pre>
+            </article>
+
+            <article class="card">
+                <h2>Deploy</h2>
+                <label>Workspace Repo Name</label>
+                <input id="repoName" type="text" value="test_api" />
+                <label>Target Owner</label>
+                <input id="targetOwner" type="text" value="ShaikAbdulSahil" />
+                <label>Target Repo</label>
+                <input id="targetRepo" type="text" value="test_api" />
+                <label>Workflow Filename</label>
+                <input id="workflowFilename" type="text" value="deploy.yml" />
+                <label>Branch</label>
+                <input id="branch" type="text" value="main" />
+                <button id="runDeploy">Run Deploy</button>
+                <pre id="deployResult" class="console"></pre>
+            </article>
+        </section>
+
+        <section class="grid">
+            <article class="card wide">
+                <div class="row">
+                    <h2>Deployment Jobs</h2>
+                    <button id="refreshJobs">Refresh</button>
+                </div>
+                <div id="jobsPanel" class="tableWrap"></div>
+            </article>
+        </section>
+
+        <section class="grid">
+            <article class="card wide">
+                <div class="row">
+                    <h2>Status Logs</h2>
+                    <button id="refreshLogs">Refresh</button>
+                </div>
+                <pre id="logPanel" class="console tall"></pre>
+            </article>
+        </section>
+
+        <section class="grid">
+            <article class="card wide">
+                <div class="row">
+                    <h2>Reports</h2>
+                    <div class="inline">
+                        <input id="reportRepo" type="text" value="test_api" />
+                        <button id="loadReports">Load</button>
+                    </div>
+                </div>
+                <h3>test_results.json</h3>
+                <pre id="testResults" class="console"></pre>
+                <h3>detailed_incident_report.json</h3>
+                <pre id="incidentReport" class="console"></pre>
+                <h3>Generated Test File</h3>
+                <pre id="generatedTest" class="console"></pre>
+            </article>
+        </section>
+    </main>
+
+    <script src="/ui-static/app.js"></script>
+</body>
+
+</html>

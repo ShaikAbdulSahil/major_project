@@ -11,8 +11,9 @@ from dotenv import load_dotenv
 import os
 import re
 import ast
+import json
 import uuid
-from core.utils import log
+from core.utils import log, get_recent_logs
 from typing import Dict # Import Dict for status checking
 
 # --- Load environment variables from .env file ---
@@ -254,4 +255,59 @@ async def get_deploy_status(job_id: str):
         # or webhook feedback from the action itself.
 
     return status_info
+
+
+@router.get('/ui/logs', response_model=dict)
+async def get_ui_logs(limit: int = 200):
+    safe_limit = max(1, min(limit, 1000))
+    return {"logs": get_recent_logs(safe_limit)}
+
+
+@router.get('/ui/deploy_jobs', response_model=dict)
+async def get_deploy_jobs():
+    jobs = []
+    for job_id, details in deployment_statuses.items():
+        item = {"job_id": job_id}
+        item.update(details)
+        jobs.append(item)
+    jobs.sort(key=lambda x: x.get("job_id", ""), reverse=True)
+    return {"jobs": jobs}
+
+
+@router.get('/ui/reports/{repo_name}', response_model=dict)
+async def get_ui_reports(repo_name: str):
+    repo_path = os.path.join(WORKSPACE_DIR, repo_name)
+    result = {
+        "repo_name": repo_name,
+        "test_results": None,
+        "incident_report": None,
+        "generated_test": None,
+    }
+
+    test_results_path = os.path.join(repo_path, "test_results.json")
+    incident_report_path = os.path.join(repo_path, "detailed_incident_report.json")
+    generated_test_path = os.path.join(repo_path, "tests", "test_generated_api.py")
+
+    if os.path.exists(test_results_path):
+        try:
+            with open(test_results_path, "r", encoding="utf-8") as f:
+                result["test_results"] = json.load(f)
+        except Exception as e:
+            result["test_results"] = {"error": str(e)}
+
+    if os.path.exists(incident_report_path):
+        try:
+            with open(incident_report_path, "r", encoding="utf-8") as f:
+                result["incident_report"] = json.load(f)
+        except Exception as e:
+            result["incident_report"] = {"error": str(e)}
+
+    if os.path.exists(generated_test_path):
+        try:
+            with open(generated_test_path, "r", encoding="utf-8") as f:
+                result["generated_test"] = f.read()
+        except Exception as e:
+            result["generated_test"] = f"Error reading generated test: {e}"
+
+    return result
 
